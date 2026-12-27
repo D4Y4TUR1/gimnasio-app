@@ -1,0 +1,75 @@
+# Verificación automática de cada PR y de cada cambio en main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    name: Pruebas, tipos, ESLint y bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node 22 trae npm 10, la misma versión que usa EAS: si `npm ci` falla aquí,
+      # también fallaría el build del APK. Las pruebas necesitan Node 22.18 o superior.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas
+        run: npm test
+
+      - name: Tipos de la app
+        run: npx tsc --noEmit -p .
+
+      - name: Tipos de las pruebas
+        run: npx tsc --noEmit -p tests
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Bundle de Android
+        run: npx expo export --platform android --output-dir dist
+
+  reglas:
+    name: Reglas de Firestore (emulador)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: firestore-tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: firestore-tests/package-lock.json
+
+      # El emulador de Firestore necesita Java 11 o superior.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas de firestore.rules
+        run: npm test

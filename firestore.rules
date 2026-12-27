@@ -1,0 +1,59 @@
+rules_version = '2';
+
+// Reglas de seguridad de Cloud Firestore para la app del gimnasio.
+// Publicar con: firebase deploy --only firestore:rules
+// Pruebas (emulador local): cd firestore-tests && npm install && npm test
+//
+// Solo los coaches con sesión iniciada (correo y contraseña) pueden usar los datos, y lo que
+// se guarda debe tener la forma esencial que la app necesita para no fallar. Las reglas son
+// permisivas con los documentos existentes: edad y celular se guardan como texto, y
+// montoTotal, horaNotificacion, archivado e incluso inscripciones pueden faltar en
+// documentos antiguos.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Sesión iniciada con correo y contraseña. Se excluyen otros métodos
+    // (por ejemplo, el inicio de sesión anónimo) aunque se activen por error.
+    function isCoach() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    // Texto con al menos un carácter que no sea espacio.
+    function textoNoVacio(valor) {
+      return valor is string && valor.matches('.*\\S.*');
+    }
+
+    // Lo esencial de un miembro: sin esto la app lo aparta como "datos incompletos".
+    function miembroValido(datos) {
+      return textoNoVacio(datos.nombre)
+        && datos.fechaVencimiento is timestamp
+        && (!('inscripciones' in datos) || datos.inscripciones is list)
+        && (!('archivado' in datos) || datos.archivado is bool);
+    }
+
+    // Lo esencial de un plan: descripción y precio numérico.
+    function planValido(datos) {
+      return textoNoVacio(datos.descripcion)
+        && datos.precio is number;
+    }
+
+    // Miembros del gimnasio: datos personales, inscripciones y vencimientos.
+    // En una actualización se valida el documento tal como queda después de guardarla.
+    // Solo se borran los archivados: a los activos primero se los archiva (así no se pierde
+    // un historial de pagos por un toque). La consola de Firebase no pasa por estas reglas.
+    match /miembros/{miembroId} {
+      allow read: if isCoach();
+      allow delete: if isCoach() && resource.data.get('archivado', false) == true;
+      allow create, update: if isCoach() && miembroValido(request.resource.data);
+    }
+
+    // Planes y precios.
+    match /planes/{planId} {
+      allow read, delete: if isCoach();
+      allow create, update: if isCoach() && planValido(request.resource.data);
+    }
+
+    // Cualquier otra colección queda cerrada (no hay regla que la permita).
+  }
+}
